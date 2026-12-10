@@ -156,7 +156,7 @@ def run_dispatch(
             error_message = "Invalid or missing channel/items in procurement plan."
             print(f"[FAILED] {dealer_name}: {error_message}")
             results.append({
-                "po_id": po_id, "dealer_id": dealer_id, "dealer_name": dealer_name,
+                "dealer_id": dealer_id, "dealer_name": dealer_name,
                 "total_value": total_value, "status": status, "message": error_message,
             })
             continue
