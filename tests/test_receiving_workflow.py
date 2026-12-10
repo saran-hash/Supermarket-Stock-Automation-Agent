@@ -138,3 +138,15 @@ def test_receipt_id_cannot_be_reused_with_different_quantities(store_paths):
     receiving.record_receipt_csv("PO-TEST-1", "GRN-REUSED", {"SKU-OIL-SUN-001": 5})
     with pytest.raises(receiving.ReceiptError, match="different quantities"):
         receiving.record_receipt_csv("PO-TEST-1", "GRN-REUSED", {"SKU-OIL-SUN-001": 6})
+
+
+def test_primary_receiving_api_uses_sqlite_and_refreshes_csv(store_paths):
+    result = receiving.record_receipt("PO-TEST-1", "GRN-SQLITE", {"SKU-OIL-SUN-001": 7})
+
+    assert result["status"] == "partially_received"
+    stock = _read_csv(store_paths / "inventory" / "daily_stock.csv")
+    po = _read_csv(store_paths / "orders" / "po_log.csv")
+    assert float(stock[0]["current_stock"]) == 17
+    assert po[0]["dispatch_status"] == "PARTIALLY_RECEIVED"
+    db_path = receiving.sqlite_store.DEFAULT_DB_PATH
+    assert receiving.sqlite_store.get_inventory(db_path)[0]["current_stock"] == 17
