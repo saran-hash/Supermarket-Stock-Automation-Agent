@@ -23,6 +23,7 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 import storelib
+from storage import sqlite_store
 
 PO_FIELDS = [
     "po_id", "po_date", "dealer_id", "sku_id", "quantity", "unit",
@@ -66,7 +67,7 @@ def _atomic_write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
         raise
 
 
-def record_receipt(
+def record_receipt_csv(
     po_id: str,
     receipt_id: str,
     received_items: Mapping[str, float],
@@ -246,6 +247,22 @@ def record_receipt(
         "stock_updates": stock_updates,
         "message": "Receipt recorded and inventory updated.",
     }
+
+
+def record_receipt(
+    po_id: str,
+    receipt_id: str,
+    received_items: Mapping[str, float],
+) -> dict:
+    """Record a receipt through SQLite, then refresh CSV interchange snapshots."""
+    try:
+        db_path = sqlite_store.ensure_database(data_root=storelib.DATA_ROOT)
+        result = sqlite_store.record_receipt(po_id, receipt_id, received_items, db_path)
+        from scripts.migrate_csv_sqlite import export_csv_data
+        export_csv_data(data_root=storelib.DATA_ROOT, db_path=db_path)
+        return result
+    except sqlite_store.StorageError as exc:
+        raise ReceiptError(str(exc)) from exc
 
 
 def main() -> None:
