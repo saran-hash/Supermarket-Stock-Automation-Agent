@@ -162,6 +162,8 @@ def run_dispatch(
             continue
 
         po_id = f"PO-{today_compact}-{uuid.uuid4().hex[:6].upper()}"
+        message = generate_whatsapp_po_message(po_id, dealer_data)
+        artifact_path = save_notification_artifact(po_id, "po_message", message)
         signature_payload = json.dumps(_plan_signature(dealer_id, items), separators=(",", ":"), default=str)
         plan_signature = __import__("hashlib").sha256(signature_payload.encode("utf-8")).hexdigest()
         try:
@@ -186,23 +188,25 @@ def run_dispatch(
                 "message": str(exc),
             })
             continue
-
-        message = generate_whatsapp_po_message(po_id, dealer_data)
-        artifact_path = save_notification_artifact(po_id, "po_message", message)
         print(f"\n* {po_id} -> {dealer_name} ({dealer_id})")
         print(f"  Channel: {channel.upper()} | Total: Rs.{total_value:,.2f}")
 
         if dry_run:
             status = "SIMULATED"
             print(f"  [Simulation] Message saved to {artifact_path.name}")
-        elif channel == "whatsapp":
-            status = "DISPATCHED" if phone and send_whatsapp_po(phone, message) else "FAILED"
         else:
-            status = (
-                "DISPATCHED"
-                if email and send_email_po(email, f"Official Purchase Order: {po_id}", message)
-                else "FAILED"
-            )
+            try:
+                if channel == "whatsapp":
+                    status = "DISPATCHED" if phone and send_whatsapp_po(phone, message) else "FAILED"
+                else:
+                    status = (
+                        "DISPATCHED"
+                        if email and send_email_po(email, f"Official Purchase Order: {po_id}", message)
+                        else "FAILED"
+                    )
+            except Exception as exc:
+                status = "FAILED"
+                print(f"  [ERROR] Delivery adapter raised an exception: {exc}")
 
         if status == "FAILED":
             print("  [ERROR] Delivery could not be confirmed. Check channel credentials and logs.")
