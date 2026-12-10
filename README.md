@@ -44,9 +44,9 @@ Like modern industrial data platforms, this repository enforces a strict separat
 │       └── po_log.csv
 ├── skills/
 │   ├── festival-demand/        # Calculates dynamic safety stock multipliers
-│   ├── stock-monitor/          # Audits inventory and generates reorder requisitions
+│   ├── stock-monitor/          # Audits stock, generates requisitions, records goods receipts
 │   ├── procurement-optimizer/  # Evaluates dealers and selects optimal vendor
-│   └── po-dispatch/            # Generates PDF PO and dispatches via WhatsApp / Email
+│   └── po-dispatch/            # Generates and safely dispatches purchase orders
 ├── agent/
 │   ├── agent.py                # Multi-agent orchestrator with approval gate
 │   ├── context.py              # Context & system prompt builder
@@ -90,6 +90,12 @@ python skills/procurement-optimizer/select_dealer.py
 
 # 4. Generate & dispatch Purchase Orders (dry-run mode)
 python skills/po-dispatch/dispatch_po.py --dry-run
+
+# 5. Record goods received against a successfully dispatched PO
+python skills/stock-monitor/receive_stock.py \
+  --po-id PO-YYYYMMDD-ABC123 \
+  --receipt-id GRN-SUPPLIER-0001 \
+  --items-json '{"SKU-OIL-SUN-001": 20}'
 ```
 
 ### 3. Run Full Simulation Pipeline
@@ -123,3 +129,24 @@ Open [http://localhost:8501](http://localhost:8501) to interact with:
 - **Spending Approval Gates:** Orders exceeding configured spending limits are paused for manager approval rather than auto-dispatching.
 - **Dry-run Mode:** Enables verification of all dealer choices and PO formats before touching external APIs.
 - **Audit Logging:** Every generated PO is tracked with a unique ID (`PO-YYYYMMDD-XXXX`) in `data/orders/po_log.csv`.
+
+
+## 📦 Goods Receiving & Inventory Updates
+
+The receiving workflow supports partial and complete supplier deliveries.
+
+- Only purchase orders with `DISPATCHED` or `PARTIALLY_RECEIVED` status can receive goods.
+- A unique supplier receipt / GRN ID is required. Replaying the same receipt ID with the same quantities is ignored; reusing it with different quantities is rejected.
+- Received quantities cannot exceed the quantity ordered on the PO.
+- Inventory increases only by the quantity actually received.
+- PO line status and overall PO status are updated to `PARTIALLY_RECEIVED` or `RECEIVED`.
+- Stock movements are written to `data/inventory/stock_movements.csv`; receipt IDs are tracked in `data/orders/receipt_log.csv`.
+- An identical PO is blocked from live re-dispatch while its previous live PO is still open or partially received. Dry-run previews are not treated as live orders.
+
+**CSV storage limitation:** the workflow validates all receipt lines before writing and replaces each CSV file atomically, but multiple CSV files cannot participate in one shared transaction. A process or machine failure between file replacements can still require reconciliation. Use SQLite/PostgreSQL transactions before enabling concurrent warehouse users or production receiving.
+
+### Run tests
+
+```bash
+pytest -q
+```
