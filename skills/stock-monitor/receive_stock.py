@@ -255,7 +255,7 @@ def main() -> None:
     parser.add_argument(
         "--items-json",
         required=True,
-        help='JSON object mapping SKU IDs to quantities, e.g. '{"SKU-OIL-SUN-001": 20}'',
+        help="JSON object mapping SKU IDs to quantities, e.g. '{\"SKU-OIL-SUN-001\": 20}'",
     )
     args = parser.parse_args()
     try:
