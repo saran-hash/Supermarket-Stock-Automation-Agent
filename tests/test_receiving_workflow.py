@@ -30,12 +30,12 @@ def store_paths(monkeypatch, tmp_path):
     stock = tmp_path / "inventory" / "daily_stock.csv"
     po = tmp_path / "orders" / "po_log.csv"
     _write_csv(stock, [
-        {"sku_id": "SKU-TEST-001", "product_name": "Test Item", "category": "Test",
+        {"sku_id": "SKU-OIL-SUN-001", "product_name": "Test Item", "category": "Test",
          "current_stock": "10", "base_unit": "pcs", "reorder_point": "5"}
     ], ["sku_id", "product_name", "category", "current_stock", "base_unit", "reorder_point"])
     _write_csv(po, [
         {"po_id": "PO-TEST-1", "po_date": "2026-12-10", "dealer_id": "DLR-TEST",
-         "sku_id": "SKU-TEST-001", "quantity": "20", "unit": "pcs", "unit_price": "5",
+         "sku_id": "SKU-OIL-SUN-001", "quantity": "20", "unit": "pcs", "unit_price": "5",
          "total_amount": "100", "channel_dispatched": "email", "dispatch_status": "DISPATCHED",
          "received_quantity": "0", "line_status": "OPEN"}
     ], dispatch.LOG_FIELDS if hasattr(dispatch, "LOG_FIELDS") else [
@@ -46,7 +46,7 @@ def store_paths(monkeypatch, tmp_path):
 
 
 def test_partial_receipt_updates_stock_and_po_status(store_paths):
-    result = receiving.record_receipt("PO-TEST-1", "GRN-001", {"SKU-TEST-001": 7})
+    result = receiving.record_receipt("PO-TEST-1", "GRN-001", {"SKU-OIL-SUN-001": 7})
     stock = _read_csv(store_paths / "inventory" / "daily_stock.csv")
     po = _read_csv(store_paths / "orders" / "po_log.csv")
 
@@ -57,8 +57,8 @@ def test_partial_receipt_updates_stock_and_po_status(store_paths):
 
 
 def test_final_receipt_closes_po(store_paths):
-    receiving.record_receipt("PO-TEST-1", "GRN-001", {"SKU-TEST-001": 7})
-    result = receiving.record_receipt("PO-TEST-1", "GRN-002", {"SKU-TEST-001": 13})
+    receiving.record_receipt("PO-TEST-1", "GRN-001", {"SKU-OIL-SUN-001": 7})
+    result = receiving.record_receipt("PO-TEST-1", "GRN-002", {"SKU-OIL-SUN-001": 13})
     po = _read_csv(store_paths / "orders" / "po_log.csv")
 
     assert result["status"] == "received"
@@ -67,8 +67,8 @@ def test_final_receipt_closes_po(store_paths):
 
 
 def test_same_receipt_id_is_idempotent(store_paths):
-    first = receiving.record_receipt("PO-TEST-1", "GRN-DUP", {"SKU-TEST-001": 5})
-    second = receiving.record_receipt("PO-TEST-1", "GRN-DUP", {"SKU-TEST-001": 5})
+    first = receiving.record_receipt("PO-TEST-1", "GRN-DUP", {"SKU-OIL-SUN-001": 5})
+    second = receiving.record_receipt("PO-TEST-1", "GRN-DUP", {"SKU-OIL-SUN-001": 5})
     stock = _read_csv(store_paths / "inventory" / "daily_stock.csv")
 
     assert first["status"] == "partially_received"
@@ -78,7 +78,7 @@ def test_same_receipt_id_is_idempotent(store_paths):
 
 def test_over_receipt_is_rejected_without_stock_change(store_paths):
     with pytest.raises(receiving.ReceiptError, match="Over-receipt"):
-        receiving.record_receipt("PO-TEST-1", "GRN-OVER", {"SKU-TEST-001": 21})
+        receiving.record_receipt("PO-TEST-1", "GRN-OVER", {"SKU-OIL-SUN-001": 21})
     stock = _read_csv(store_paths / "inventory" / "daily_stock.csv")
     assert float(stock[0]["current_stock"]) == 10
 
@@ -90,7 +90,7 @@ def test_simulated_po_cannot_be_received(store_paths):
     _write_csv(po_path, rows, list(rows[0].keys()))
 
     with pytest.raises(receiving.ReceiptError, match="not eligible"):
-        receiving.record_receipt("PO-TEST-1", "GRN-SIM", {"SKU-TEST-001": 1})
+        receiving.record_receipt("PO-TEST-1", "GRN-SIM", {"SKU-OIL-SUN-001": 1})
 
 
 def test_receipt_cannot_include_unordered_sku(store_paths):
@@ -106,7 +106,7 @@ def test_receipt_id_cannot_be_reused_for_another_po(store_paths):
     ], ["receipt_id", "po_id", "received_at", "sku_count", "status"])
 
     with pytest.raises(receiving.ReceiptError, match="different PO"):
-        receiving.record_receipt("PO-TEST-1", "GRN-USED", {"SKU-TEST-001": 1})
+        receiving.record_receipt("PO-TEST-1", "GRN-USED", {"SKU-OIL-SUN-001": 1})
 
 
 def test_duplicate_active_purchase_order_is_not_resent(monkeypatch, store_paths):
@@ -117,7 +117,7 @@ def test_duplicate_active_purchase_order_is_not_resent(monkeypatch, store_paths)
             "email": "orders@example.com",
             "total_order_value": 100.0,
             "items": [{
-                "sku_id": "SKU-TEST-001", "product_name": "Test Item",
+                "sku_id": "SKU-OIL-SUN-001", "product_name": "Test Item",
                 "base_unit": "pcs", "quantity": 20, "unit_price": 5,
                 "total_amount": 100,
             }],
@@ -130,3 +130,9 @@ def test_duplicate_active_purchase_order_is_not_resent(monkeypatch, store_paths)
     result = dispatch.run_dispatch(dry_run=False, procurement_plan=plan)
 
     assert result[0]["status"] == "DUPLICATE_BLOCKED"
+
+
+def test_receipt_id_cannot_be_reused_with_different_quantities(store_paths):
+    receiving.record_receipt("PO-TEST-1", "GRN-REUSED", {"SKU-OIL-SUN-001": 5})
+    with pytest.raises(receiving.ReceiptError, match="different quantities"):
+        receiving.record_receipt("PO-TEST-1", "GRN-REUSED", {"SKU-OIL-SUN-001": 6})
