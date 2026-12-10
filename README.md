@@ -143,7 +143,35 @@ The receiving workflow supports partial and complete supplier deliveries.
 - Stock movements are written to `data/inventory/stock_movements.csv`; receipt IDs are tracked in `data/orders/receipt_log.csv`.
 - An identical PO is blocked from live re-dispatch while its previous live PO is still open or partially received. Dry-run previews are not treated as live orders.
 
-**CSV storage limitation:** the workflow validates all receipt lines before writing and replaces each CSV file atomically, but multiple CSV files cannot participate in one shared transaction. A process or machine failure between file replacements can still require reconciliation. Use SQLite/PostgreSQL transactions before enabling concurrent warehouse users or production receiving.
+## 🗄️ SQLite Transactional Storage
+
+SQLite is now the source of truth for mutable inventory and purchase-order workflows. It uses Python's built-in `sqlite3` module, so no separate database server or extra dependency is required.
+
+- Database file: `data/supermarket.db` (override with `STORE_DB_PATH`).
+- Data directory: `STORE_DATA_ROOT` can point to a separate persistent data directory.
+- Inventory audits, agent stock inspection, the dashboard, purchase-order dispatch, and goods receiving use SQLite.
+- Receipt application updates inventory, PO line quantities, receipt records, and stock movements in one `BEGIN IMMEDIATE` transaction.
+- SQLite WAL mode and a busy timeout support safe serialized writes from concurrent local workers. SQLite still permits one writer at a time; use a server database if the application later needs multiple application hosts.
+
+### Import existing CSV data
+
+Back up your current `data/` directory first. The first application/CLI startup automatically imports the CSV snapshot if the SQLite database does not exist. You can also run the importer explicitly:
+
+```bash
+python scripts/migrate_csv_sqlite.py import
+```
+
+The import is idempotent and does not overwrite rows already present in SQLite. Existing inventory, suppliers, purchase orders, receipt IDs, and stock movement history are imported when those CSV files exist.
+
+### Export SQLite data to CSV
+
+```bash
+python scripts/migrate_csv_sqlite.py export
+```
+
+This refreshes `daily_stock.csv`, `dealer_master.csv`, `po_log.csv`, `receipt_log.csv`, and `stock_movements.csv` as spreadsheet-friendly snapshots. Supplier price lists, festival calendars, and forecast configuration remain CSV/JSON inputs.
+
+**Important:** after the initial import, edit transactional inventory and PO data through the application/database, not by editing CSV snapshots. Export from SQLite when you need updated CSV copies.
 
 ### Run tests
 
