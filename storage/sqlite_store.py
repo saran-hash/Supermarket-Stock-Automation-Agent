@@ -214,12 +214,19 @@ def import_csv_data(
                 VALUES (?, ?)""", (supplier_id, supplier_id)
             )
             total = sum(float(line.get("total_amount") or 0) for line in lines)
+            signature_lines = sorted(
+                (line.get("sku_id", ""), round(float(line.get("quantity") or 0), 6),
+                 round(float(line.get("unit_price") or 0), 6))
+                for line in lines
+            )
+            signature_payload = json.dumps((supplier_id, signature_lines), separators=(",", ":"))
+            plan_signature = hashlib.sha256(signature_payload.encode("utf-8")).hexdigest()
             cur = conn.execute(
                 """INSERT OR IGNORE INTO purchase_orders
-                (po_id, po_date, supplier_id, channel_dispatched, status, total_amount, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (po_id, po_date, supplier_id, channel_dispatched, status, total_amount, plan_signature, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (po_id, first.get("po_date") or now[:10], supplier_id,
-                 first.get("channel_dispatched") or "unknown", status, total, now),
+                 first.get("channel_dispatched") or "unknown", status, total, plan_signature, now),
             )
             counts["purchase_orders"] += cur.rowcount
             for line in lines:
