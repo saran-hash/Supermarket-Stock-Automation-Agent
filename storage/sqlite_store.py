@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
     channel_dispatched TEXT NOT NULL,
     status TEXT NOT NULL,
     total_amount REAL NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
+    plan_signature TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS purchase_order_items (
@@ -401,6 +402,78 @@ def record_receipt(
     }
 
 
+
+
+def ensure_database(data_root: str | Path | None = None, db_path: str | Path | None = None) -> Path:
+    """Create the DB and import the CSV snapshot once when no DB exists yet."""
+    path = resolve_db_path(db_path)
+    if not path.exists():
+        import_csv_data(data_root=data_root, db_path=path)
+    else:
+        initialize_database(path)
+    return path
+
+
+def _active_plan_exists(conn: sqlite3.Connection, supplier_id: str, signature: str) -> bool:
+    return conn.execute(
+        """SELECT 1 FROM purchase_orders
+           WHERE supplier_id = ? AND plan_signature = ?
+             AND status IN ('PENDING', 'DISPATCHED', 'PARTIALLY_RECEIVED') LIMIT 1""",
+        (supplier_id, signature),
+    ).fetchone() is not None
+
+
+def create_purchase_order(
+    po_id: str, po_date: str, supplier_id: str, channel: str, items: list[dict],
+    total_amount: float, status: str, plan_signature: str,
+    db_path: str | Path | None = None,
+) -> None:
+    """Persist a PO and its lines atomically; serialize duplicate-plan checks."""
+    if not items:
+        raise StorageError("Purchase order must contain at least one item.")
+    with transaction(db_path) as conn:
+        if status in {"PENDING", "DISPATCHED", "PARTIALLY_RECEIVED"} and _active_plan_exists(conn, supplier_id, plan_signature):
+            raise StorageError("An identical dispatched or pending purchase order already exists.")
+        conn.execute(
+            "INSERT OR IGNORE INTO suppliers (supplier_id, supplier_name) VALUES (?, ?)",
+            (supplier_id, supplier_id),
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            """INSERT INTO purchase_orders
+            (po_id, po_date, supplier_id, channel_dispatched, status, total_amount, plan_signature, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (po_id, po_date, supplier_id, channel, status, float(total_amount), plan_signature, now),
+        )
+        for item in items:
+            sku = str(item.get("sku_id", "")).strip()
+            qty = float(item.get("quantity", 0))
+            unit_price = float(item.get("unit_price", 0))
+            unit = str(item.get("base_unit") or item.get("unit") or "pcs")
+            line_total = float(item.get("total_amount", qty * unit_price))
+            if not sku or not math.isfinite(qty) or qty <= 0 or not math.isfinite(unit_price) or unit_price < 0:
+                raise StorageError("Purchase order contains an invalid SKU, quantity, or unit price.")
+            conn.execute(
+                "INSERT OR IGNORE INTO products (sku_id, product_name, base_unit) VALUES (?, ?, ?)",
+                (sku, str(item.get("product_name") or sku), unit),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO inventory (sku_id, current_stock, updated_at) VALUES (?, 0, ?)",
+                (sku, now),
+            )
+            conn.execute(
+                """INSERT INTO purchase_order_items
+                (po_id, sku_id, ordered_quantity, unit, unit_price, total_amount)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (po_id, sku, qty, unit, unit_price, line_total),
+            )
+
+
+def update_purchase_order_status(po_id: str, status: str, db_path: str | Path | None = None) -> None:
+    with transaction(db_path) as conn:
+        cur = conn.execute("UPDATE purchase_orders SET status = ? WHERE po_id = ?", (status, po_id))
+        if cur.rowcount != 1:
+            raise StorageError(f"Purchase order not found: {po_id}")
 def get_inventory(db_path: str | Path | None = None) -> list[dict]:
     with connect(db_path) as conn:
         rows = conn.execute(
