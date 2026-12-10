@@ -50,7 +50,12 @@ def export_csv_data(data_root: str | Path = DEFAULT_DATA_ROOT, db_path: str | Pa
                ORDER BY po.po_date, po.po_id, poi.sku_id"""
         )]
         receipts = [dict(r) for r in conn.execute(
-            "SELECT receipt_id, po_id, received_at, status, payload_hash FROM goods_receipts ORDER BY received_at"
+            """SELECT gr.receipt_id, gr.po_id, gr.received_at,
+                      COUNT(gri.sku_id) AS sku_count, gr.status, gr.payload_hash
+               FROM goods_receipts gr
+               LEFT JOIN goods_receipt_items gri USING (receipt_id)
+               GROUP BY gr.receipt_id
+               ORDER BY gr.received_at"""
         )]
         movements = [dict(r) for r in conn.execute(
             """SELECT movement_id, receipt_id, po_id, created_at AS received_at, sku_id,
@@ -71,7 +76,7 @@ def export_csv_data(data_root: str | Path = DEFAULT_DATA_ROOT, db_path: str | Pa
         "total_amount", "channel_dispatched", "dispatch_status", "received_quantity", "line_status",
     ])
     _write_csv(root / "orders" / "receipt_log.csv", receipts, [
-        "receipt_id", "po_id", "received_at", "status", "payload_hash",
+        "receipt_id", "po_id", "received_at", "sku_count", "status", "payload_hash",
     ])
     _write_csv(root / "inventory" / "stock_movements.csv", movements, [
         "movement_id", "receipt_id", "po_id", "received_at", "sku_id", "quantity",
