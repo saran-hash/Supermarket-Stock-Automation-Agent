@@ -186,3 +186,25 @@ def test_csv_import_is_idempotent_and_does_not_reset_live_stock(tmp_path):
     assert first["products"] == 1 and first["purchase_orders"] == 1
     assert second["products"] == 0 and second["purchase_orders"] == 0
     assert _stock(path) == 99
+
+
+def test_sqlite_export_writes_inventory_and_supplier_csv_snapshots(tmp_path):
+    from scripts.migrate_csv_sqlite import export_csv_data
+
+    path = tmp_path / "export.db"
+    db.initialize_database(path)
+    with db.transaction(path) as conn:
+        conn.execute("INSERT INTO suppliers (supplier_id, supplier_name) VALUES ('SUP-1', 'Supplier One')")
+        conn.execute("INSERT INTO products (sku_id, product_name, base_unit) VALUES ('SKU-1', 'Test Product', 'pcs')")
+        conn.execute("INSERT INTO inventory (sku_id, current_stock, updated_at) VALUES ('SKU-1', 42, '2026-12-10')")
+    result = export_csv_data(tmp_path / "csv", path)
+
+    with (tmp_path / "csv" / "inventory" / "daily_stock.csv").open(encoding="utf-8-sig", newline="") as handle:
+        inventory_rows = list(csv.DictReader(handle))
+    with (tmp_path / "csv" / "dealers" / "dealer_master.csv").open(encoding="utf-8-sig", newline="") as handle:
+        supplier_rows = list(csv.DictReader(handle))
+
+    assert result["inventory"] == 1
+    assert result["suppliers"] == 1
+    assert inventory_rows[0]["current_stock"] == "42.0"
+    assert supplier_rows[0]["dealer_id"] == "SUP-1"
