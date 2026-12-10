@@ -243,6 +243,43 @@ def import_csv_data(
                      float(line.get("received_quantity") or 0), line.get("line_status") or "OPEN"),
                 )
                 counts["purchase_order_items"] += cur.rowcount
+
+        # Preserve receipt identities and stock movements from existing CSV stores.
+        for row in _read_csv(root / "orders" / "receipt_log.csv"):
+            receipt_id, po_id = row.get("receipt_id", ""), row.get("po_id", "")
+            if not receipt_id or not po_id:
+                continue
+            conn.execute(
+                """INSERT OR IGNORE INTO goods_receipts
+                (receipt_id, po_id, payload_hash, status, received_at)
+                VALUES (?, ?, ?, ?, ?)""",
+                (receipt_id, po_id, row.get("payload_hash") or None,
+                 row.get("status") or "APPLIED", row.get("received_at") or now),
+            )
+
+        for row in _read_csv(root / "inventory" / "stock_movements.csv"):
+            receipt_id, po_id, sku = row.get("receipt_id", ""), row.get("po_id", ""), row.get("sku_id", "")
+            if not receipt_id or not po_id or not sku:
+                continue
+            if not conn.execute("SELECT 1 FROM goods_receipts WHERE receipt_id = ?", (receipt_id,)).fetchone():
+                conn.execute(
+                    "INSERT OR IGNORE INTO goods_receipts (receipt_id, po_id, status, received_at) VALUES (?, ?, 'APPLIED', ?)",
+                    (receipt_id, po_id, row.get("received_at") or now),
+                )
+            conn.execute(
+                "INSERT OR IGNORE INTO goods_receipt_items (receipt_id, sku_id, quantity) VALUES (?, ?, ?)",
+                (receipt_id, sku, float(row.get("quantity") or 0)),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO stock_movements
+                (movement_id, receipt_id, po_id, sku_id, quantity, unit, previous_stock,
+                 new_stock, movement_type, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (row.get("movement_id") or f"MOV-{receipt_id}-{sku}", receipt_id, po_id, sku,
+                 float(row.get("quantity") or 0), row.get("unit") or "pcs",
+                 float(row.get("previous_stock") or 0), float(row.get("new_stock") or 0),
+                 row.get("movement_type") or "PURCHASE_RECEIPT", row.get("received_at") or now),
+            )
     return counts
 
 
