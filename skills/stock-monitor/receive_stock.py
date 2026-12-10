@@ -1,9 +1,8 @@
-"""Record full or partial supplier receipts and update inventory safely.
+"""Record full or partial supplier receipts through transactional SQLite.
 
-The current project uses CSV files as its local datastore. This module validates
-all receipt lines before writing and uses temporary files for each CSV update.
-For multi-user production deployments, migrate these transactions to SQLite or
-PostgreSQL so inventory, PO, and receipt changes can share a database transaction.
+CSV snapshots remain available for import/export and a legacy compatibility
+helper, but the primary receiving API commits stock, PO, receipt, and movement
+changes in one SQLite transaction.
 """
 
 from __future__ import annotations
