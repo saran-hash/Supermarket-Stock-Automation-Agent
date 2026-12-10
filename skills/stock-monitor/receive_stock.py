@@ -12,6 +12,7 @@ import argparse
 import csv
 import json
 import os
+import hashlib
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,10 +101,17 @@ def record_receipt(
         raise ReceiptError("Purchase-order log is empty or missing.")
 
     receipt_rows, _ = _read_csv(receipt_path)
+    payload_for_hash = json.dumps(
+        sorted((str(storelib.norm_sku(str(sku))), float(qty)) for sku, qty in received_items.items()),
+        separators=(",", ":"),
+    )
+    payload_hash = hashlib.sha256(payload_for_hash.encode("utf-8")).hexdigest()
     if any(row.get("receipt_id") == receipt_id for row in receipt_rows):
         existing = next(row for row in receipt_rows if row.get("receipt_id") == receipt_id)
         if existing.get("po_id") != po_id:
             raise ReceiptError("This receipt_id has already been used for a different PO.")
+        if existing.get("payload_hash") and existing["payload_hash"] != payload_hash:
+            raise ReceiptError("This receipt_id was already used with different quantities.")
         return {
             "status": "duplicate_ignored",
             "po_id": po_id,
@@ -215,6 +223,7 @@ def record_receipt(
         "received_at": now,
         "sku_count": len(normalized_received),
         "status": "APPLIED",
+        "payload_hash": payload_hash,
     })
     movement_rows, _ = _read_csv(movement_path)
     movement_rows.extend(movements)
@@ -226,7 +235,7 @@ def record_receipt(
     _atomic_write_csv(
         receipt_path,
         receipt_rows,
-        ["receipt_id", "po_id", "received_at", "sku_count", "status"],
+        ["receipt_id", "po_id", "received_at", "sku_count", "status", "payload_hash"],
     )
 
     return {
