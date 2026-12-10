@@ -65,7 +65,7 @@ class AgenticSupermarketHarness:
 
         report = "\n".join(log) or "No workflow tools were needed for this request."
         return (
-            f"**Autonomous Replenishment Cycle (Local Planner)**\n\n{report}\n\n"
+            f"**Autonomous Replenishment Cycle Completed (Local Planner)**\n\n{report}\n\n"
             "*Set OPENROUTER_API_KEY in .env to enable conversational LLM reasoning.*"
         )
 
