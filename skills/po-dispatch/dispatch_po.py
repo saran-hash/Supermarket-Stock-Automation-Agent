@@ -21,6 +21,58 @@ from agent.channels.whatsapp import send_whatsapp_po
 from agent.channels.email_delivery import send_email_po
 
 
+LOG_FIELDS = [
+    "po_id", "po_date", "dealer_id", "sku_id", "quantity", "unit",
+    "unit_price", "total_amount", "channel_dispatched", "dispatch_status",
+    "received_quantity", "line_status",
+]
+
+
+def _plan_signature(dealer_id: str, items: list[dict]) -> tuple:
+    """Stable comparable signature for a dealer's item quantities and prices."""
+    lines = []
+    for item in items:
+        lines.append((
+            str(item.get("sku_id", "")),
+            round(float(item.get("quantity", 0)), 6),
+            round(float(item.get("unit_price", 0)), 6),
+        ))
+    return dealer_id, tuple(sorted(lines))
+
+
+def _active_duplicate_exists(po_log_path: Path, dealer_id: str, items: list[dict]) -> bool:
+    """Return True when an identical live PO is already awaiting/partially received."""
+    if not po_log_path.exists() or po_log_path.stat().st_size == 0:
+        return False
+    try:
+        with po_log_path.open("r", newline="", encoding="utf-8-sig") as file:
+            rows = list(csv.DictReader(file))
+    except (OSError, csv.Error):
+        return False
+
+    target = _plan_signature(dealer_id, items)
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        if row.get("dispatch_status", "").upper() not in {"DISPATCHED", "PARTIALLY_RECEIVED"}:
+            continue
+        grouped.setdefault(row.get("po_id", ""), []).append(row)
+
+    for po_rows in grouped.values():
+        if not po_rows or po_rows[0].get("dealer_id") != dealer_id:
+            continue
+        existing_items = [{
+            "sku_id": row.get("sku_id", ""),
+            "quantity": row.get("quantity", 0),
+            "unit_price": row.get("unit_price", 0),
+        } for row in po_rows]
+        try:
+            if _plan_signature(dealer_id, existing_items) == target:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def run_dispatch(
     dry_run: bool = False,
     procurement_plan: dict | None = None,
@@ -82,14 +134,35 @@ def run_dispatch(
             })
             continue
 
-        po_id = f"PO-{today_compact}-{uuid.uuid4().hex[:6].upper()}"
         dealer_name = dealer_data.get("dealer_name", dealer_id)
+        items = dealer_data.get("items", [])
+
+        if not isinstance(items, list) or not items:
+            results.append({
+                "dealer_id": dealer_id,
+                "dealer_name": dealer_name,
+                "total_value": total_value,
+                "status": "FAILED",
+                "message": "Purchase order must contain at least one item.",
+            })
+            continue
+
+        if not dry_run and _active_duplicate_exists(po_log_path, dealer_id, items):
+            print(f"[DUPLICATE BLOCKED] An identical live PO for {dealer_name} is still open.")
+            results.append({
+                "dealer_id": dealer_id,
+                "dealer_name": dealer_name,
+                "total_value": total_value,
+                "status": "DUPLICATE_BLOCKED",
+                "message": "An identical dispatched or partially received PO already exists.",
+            })
+            continue
+
+        po_id = f"PO-{today_compact}-{uuid.uuid4().hex[:6].upper()}"
         channel = str(dealer_data.get("preferred_channel", "")).strip().lower()
         phone = dealer_data.get("phone_whatsapp", "")
         email = dealer_data.get("email", "")
-        items = dealer_data.get("items", [])
-
-        if channel not in {"whatsapp", "email"} or not items:
+        if channel not in {"whatsapp", "email"}:
             status = "FAILED"
             error_message = "Invalid or missing channel/items in procurement plan."
             print(f"[FAILED] {dealer_name}: {error_message}")
@@ -133,6 +206,8 @@ def run_dispatch(
                 "total_amount": item.get("total_amount", ""),
                 "channel_dispatched": f"{channel}-dryrun" if dry_run else channel,
                 "dispatch_status": status,
+                "received_quantity": 0,
+                "line_status": "OPEN",
             })
 
         results.append({
@@ -149,14 +224,19 @@ def run_dispatch(
     if log_rows:
         po_log_path.parent.mkdir(parents=True, exist_ok=True)
         file_exists = po_log_path.exists() and po_log_path.stat().st_size > 0
-        fieldnames = [
-            "po_id", "po_date", "dealer_id", "sku_id", "quantity",
-            "unit", "unit_price", "total_amount", "channel_dispatched", "dispatch_status",
-        ]
-        with open(po_log_path, "a", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=fieldnames)
-            if not file_exists:
-                writer.writeheader()
+        # Preserve old log entries while migrating the CSV schema for receiving.
+        existing_rows = []
+        if file_exists:
+            with open(po_log_path, "r", newline="", encoding="utf-8-sig") as file:
+                reader = csv.DictReader(file)
+                existing_rows = list(reader)
+        for row in existing_rows:
+            row.setdefault("received_quantity", "0")
+            row.setdefault("line_status", "OPEN")
+        with open(po_log_path, "w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=LOG_FIELDS, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(existing_rows)
             writer.writerows(log_rows)
 
     print("\n" + "-" * 90)
