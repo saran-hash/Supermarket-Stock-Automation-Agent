@@ -30,6 +30,8 @@ Like modern industrial data platforms, this repository enforces a strict separat
 ```text
 ├── AGENTS.md                   # Canonical operating rules, normalization standards, and agent contracts
 ├── storelib.py                 # Central normalization engine (SKUs, quantities, units, dealers)
+├── storage/                    # SQLite schema, transactions, and data access
+├── scripts/migrate_csv_sqlite.py # CSV import/export utility
 ├── catalog/
 │   └── DATA_CATALOG.md         # Semantic data catalog (schemas, joins, and grain definitions)
 ├── data/                       # Default local data store (inventory, dealers, calendar, orders)
@@ -128,19 +130,19 @@ Open [http://localhost:8501](http://localhost:8501) to interact with:
 - **Manager Approval Briefs:** When a PO exceeds `MAX_AUTO_ORDER_LIMIT` (Rs. 50,000), the AI generates an executive decision brief outlining the root-cause demand surge, vendor choice rationale, and stock-out risks.
 - **Spending Approval Gates:** Orders exceeding configured spending limits are paused for manager approval rather than auto-dispatching.
 - **Dry-run Mode:** Enables verification of all dealer choices and PO formats before touching external APIs.
-- **Audit Logging:** Every generated PO is tracked with a unique ID (`PO-YYYYMMDD-XXXX`) in `data/orders/po_log.csv`.
+- **Audit Logging:** Every generated PO is tracked with a unique ID (`PO-YYYYMMDD-XXXX`) in SQLite; `data/orders/po_log.csv` is an export snapshot.
 
 
 ## 📦 Goods Receiving & Inventory Updates
 
-The receiving workflow supports partial and complete supplier deliveries.
+The SQLite-backed receiving workflow supports partial and complete supplier deliveries.
 
 - Only purchase orders with `DISPATCHED` or `PARTIALLY_RECEIVED` status can receive goods.
 - A unique supplier receipt / GRN ID is required. Replaying the same receipt ID with the same quantities is ignored; reusing it with different quantities is rejected.
 - Received quantities cannot exceed the quantity ordered on the PO.
 - Inventory increases only by the quantity actually received.
 - PO line status and overall PO status are updated to `PARTIALLY_RECEIVED` or `RECEIVED`.
-- Stock movements are written to `data/inventory/stock_movements.csv`; receipt IDs are tracked in `data/orders/receipt_log.csv`.
+- Stock movements and receipt IDs are recorded transactionally in SQLite and can be exported to `data/inventory/stock_movements.csv` and `data/orders/receipt_log.csv`.
 - An identical PO is blocked from live re-dispatch while its previous live PO is still open or partially received. Dry-run previews are not treated as live orders.
 
 ## 🗄️ SQLite Transactional Storage
