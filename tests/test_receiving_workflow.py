@@ -26,6 +26,8 @@ def _read_csv(path):
 @pytest.fixture
 def store_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(dispatch.storelib, "data_path", lambda *parts: tmp_path.joinpath(*parts))
+    monkeypatch.setattr(dispatch.storelib, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(dispatch.sqlite_store, "DEFAULT_DB_PATH", tmp_path / "dispatch.db")
     monkeypatch.setattr(receiving.storelib, "data_path", lambda *parts: tmp_path.joinpath(*parts))
     stock = tmp_path / "inventory" / "daily_stock.csv"
     po = tmp_path / "orders" / "po_log.csv"
