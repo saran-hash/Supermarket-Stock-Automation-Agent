@@ -6,27 +6,29 @@ import glob
 import importlib
 import json
 import sys
+from datetime import date as date_type
 from pathlib import Path
 from typing import Any
+
 import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 import storelib
 
-# Import deterministic skill runners
 run_forecast = importlib.import_module("skills.festival-demand.forecast_demand").run_forecast
 run_audit = importlib.import_module("skills.stock-monitor.audit_stock").run_audit
 run_optimizer = importlib.import_module("skills.procurement-optimizer.select_dealer").run_optimizer
 run_dispatch = importlib.import_module("skills.po-dispatch.dispatch_po").run_dispatch
 
 
-def tool_forecast_demand(date: str = "2026-10-25", lookahead_days: int = 14) -> dict[str, Any]:
+def tool_forecast_demand(date: str | None = None, lookahead_days: int = 14) -> dict[str, Any]:
     """Scan upcoming festivals and calculate category demand surge multipliers."""
-    res = run_forecast(eval_date_str=date, lookahead_days=lookahead_days)
+    target_date = date or date_type.today().isoformat()
+    res = run_forecast(eval_date_str=target_date, lookahead_days=lookahead_days)
     return {
         "status": "success",
-        "eval_date": date,
+        "eval_date": target_date,
         "active_events": res.get("active_events", []),
         "category_multipliers": res.get("category_multipliers", {}),
     }
@@ -35,11 +37,7 @@ def tool_forecast_demand(date: str = "2026-10-25", lookahead_days: int = 14) -> 
 def tool_audit_inventory() -> dict[str, Any]:
     """Audit store inventory against baseline and festival-adjusted reorder points."""
     requisitions = run_audit()
-    return {
-        "status": "success",
-        "flagged_items_count": len(requisitions),
-        "requisitions": requisitions,
-    }
+    return {"status": "success", "flagged_items_count": len(requisitions), "requisitions": requisitions}
 
 
 def tool_optimize_procurement() -> dict[str, Any]:
@@ -47,10 +45,10 @@ def tool_optimize_procurement() -> dict[str, Any]:
     plan = run_optimizer()
     summary = []
     total_spend = 0.0
-    for d_id, data in plan.items():
+    for dealer_id, data in plan.items():
         total_spend += data.get("total_order_value", 0.0)
         summary.append({
-            "dealer_id": d_id,
+            "dealer_id": dealer_id,
             "dealer_name": data.get("dealer_name"),
             "items_count": len(data.get("items", [])),
             "order_value": data.get("total_order_value"),
@@ -66,12 +64,16 @@ def tool_optimize_procurement() -> dict[str, Any]:
 
 
 def tool_dispatch_orders(dry_run: bool = True) -> dict[str, Any]:
-    """Format AI WhatsApp POs and dispatch purchase orders to suppliers."""
+    """Dispatch only eligible POs; high-value live orders require manager approval."""
     orders = run_dispatch(dry_run=dry_run)
+    blocked = sum(order.get("status") == "APPROVAL_REQUIRED" for order in orders)
+    failed = sum(order.get("status") == "FAILED" for order in orders)
     return {
-        "status": "success",
+        "status": "partial" if blocked or failed else "success",
         "mode": "simulation" if dry_run else "live",
-        "dispatched_count": len(orders),
+        "dispatched_count": sum(order.get("status") in {"DISPATCHED", "SIMULATED"} for order in orders),
+        "blocked_count": blocked,
+        "failed_count": failed,
         "orders": orders,
     }
 
@@ -84,16 +86,14 @@ def tool_inspect_stock_levels(product_or_sku: str = "") -> dict[str, Any]:
     df = pd.read_csv(stock_file)
     if product_or_sku:
         query = product_or_sku.lower()
-        matched = df[df["product_name"].str.lower().str.contains(query) | 
-                     df["sku_id"].str.lower().str.contains(query) |
-                     df["category"].str.lower().str.contains(query)]
+        matched = df[
+            df["product_name"].astype(str).str.lower().str.contains(query, na=False)
+            | df["sku_id"].astype(str).str.lower().str.contains(query, na=False)
+            | df["category"].astype(str).str.lower().str.contains(query, na=False)
+        ]
     else:
         matched = df
-    return {
-        "status": "success",
-        "matched_count": len(matched),
-        "items": matched.to_dict(orient="records"),
-    }
+    return {"status": "success", "matched_count": len(matched), "items": matched.to_dict(orient="records")}
 
 
 def tool_inspect_dealer_quotes(product_or_sku: str = "") -> dict[str, Any]:
@@ -104,31 +104,29 @@ def tool_inspect_dealer_quotes(product_or_sku: str = "") -> dict[str, Any]:
 
     target_sku = storelib.norm_sku(product_or_sku) if product_or_sku else ""
     quotes = []
-
-    for f in glob.glob(str(price_dir / "*.csv")):
-        d_id = Path(f).stem
-        pdf = pd.read_csv(f)
+    for filename in glob.glob(str(price_dir / "*.csv")):
+        dealer_id = Path(filename).stem
+        price_df = pd.read_csv(filename)
         if target_sku:
-            pdf = pdf[pdf["sku_id"] == target_sku]
-        for _, row in pdf.iterrows():
-            d_name = dealers_df.loc[d_id]["dealer_name"] if dealers_df is not None and d_id in dealers_df.index else d_id
+            price_df = price_df[price_df["sku_id"] == target_sku]
+        for _, row in price_df.iterrows():
+            dealer_name = (
+                dealers_df.loc[dealer_id]["dealer_name"]
+                if dealers_df is not None and dealer_id in dealers_df.index
+                else dealer_id
+            )
             quotes.append({
-                "dealer_id": d_id,
-                "dealer_name": d_name,
+                "dealer_id": dealer_id,
+                "dealer_name": dealer_name,
                 "sku_id": row["sku_id"],
                 "unit_price": row["unit_price"],
                 "moq": row.get("min_order_qty", 1),
                 "pack_size": row.get("pack_size", ""),
                 "lead_time_days": row.get("lead_time_days", 3),
             })
-    return {
-        "status": "success",
-        "target_sku": target_sku,
-        "quotes": quotes,
-    }
+    return {"status": "success", "target_sku": target_sku, "quotes": quotes}
 
 
-# Map tool name string to callable function
 TOOL_REGISTRY = {
     "forecast_demand": tool_forecast_demand,
     "audit_inventory": tool_audit_inventory,
@@ -138,24 +136,17 @@ TOOL_REGISTRY = {
     "inspect_dealer_quotes": tool_inspect_dealer_quotes,
 }
 
-# OpenAI/OpenRouter compliant Tool Definitions schema
 AGENT_TOOLS_SCHEMA = [
     {
         "type": "function",
         "function": {
             "name": "forecast_demand",
-            "description": "Scans the festival and holiday calendar for upcoming events and calculates category demand surge multipliers (e.g., Diwali surge on Edible Oils and Staples).",
+            "description": "Scans upcoming holidays and calculates category demand multipliers.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "date": {
-                        "type": "string",
-                        "description": "Simulation target date (YYYY-MM-DD), e.g. '2026-10-25'",
-                    },
-                    "lookahead_days": {
-                        "type": "integer",
-                        "description": "Number of days ahead to scan for festivals (default: 14)",
-                    },
+                    "date": {"type": "string", "description": "Optional evaluation date in YYYY-MM-DD format; defaults to today."},
+                    "lookahead_days": {"type": "integer", "description": "Number of days ahead to scan."},
                 },
             },
         },
@@ -164,7 +155,7 @@ AGENT_TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "audit_inventory",
-            "description": "Audits on-shelf and backroom supermarket stock against normal and festival-adjusted reorder points (ROP). Flags all deficit items.",
+            "description": "Audits inventory against reorder points and flags deficit items.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -172,7 +163,7 @@ AGENT_TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "optimize_procurement",
-            "description": "Evaluates all wholesale dealer price sheets, Minimum Order Quantities (MOQ), and delivery lead times to select the optimal supplier for low-stock items.",
+            "description": "Evaluates supplier price lists, MOQs, pack sizes, and lead times.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -180,14 +171,11 @@ AGENT_TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "dispatch_orders",
-            "description": "Formats and dispatches Purchase Orders (POs) to suppliers via WhatsApp or Email. Creates AI-drafted messages and audit logs.",
+            "description": "Creates purchase-order artifacts and dispatches eligible orders. Live POs above the configured auto-order cap are blocked unless explicitly approved through the manager approval workflow. Never use dry_run=false to bypass approval.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "dry_run": {
-                        "type": "boolean",
-                        "description": "If True, simulates dispatch and saves PO artifacts without hitting external APIs. Defaults to True.",
-                    }
+                    "dry_run": {"type": "boolean", "description": "True simulates dispatch; False attempts live delivery. Defaults to True."}
                 },
             },
         },
@@ -196,14 +184,11 @@ AGENT_TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "inspect_stock_levels",
-            "description": "Queries current warehouse inventory count, base units, and threshold levels for a given product name, SKU, or category.",
+            "description": "Queries inventory counts and reorder thresholds for a product, SKU, or category.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "product_or_sku": {
-                        "type": "string",
-                        "description": "Name or SKU of product (e.g. 'Basmati Rice', 'Sunflower Oil', or 'Staples'). Leave empty for all.",
-                    }
+                    "product_or_sku": {"type": "string", "description": "Product name, SKU, or category; empty means all."}
                 },
             },
         },
@@ -212,14 +197,11 @@ AGENT_TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "inspect_dealer_quotes",
-            "description": "Queries wholesale price quotes, MOQ requirements, pack sizes, and lead times across dealers for a specific product.",
+            "description": "Queries supplier prices, MOQs, pack sizes, and lead times for a product.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "product_or_sku": {
-                        "type": "string",
-                        "description": "Product name or SKU to inspect quotes for (e.g. 'Sugar', 'Sunflower Oil').",
-                    }
+                    "product_or_sku": {"type": "string", "description": "Product name or SKU."}
                 },
                 "required": ["product_or_sku"],
             },
@@ -235,6 +217,6 @@ def execute_tool(tool_name: str, args: dict[str, Any]) -> str:
         return json.dumps({"status": "error", "message": f"Unknown tool: {tool_name}"})
     try:
         result = func(**args)
-        return json.dumps(result, indent=2)
-    except Exception as e:
-        return json.dumps({"status": "error", "message": str(e)})
+        return json.dumps(result, indent=2, default=str)
+    except Exception as exc:
+        return json.dumps({"status": "error", "message": str(exc)})
