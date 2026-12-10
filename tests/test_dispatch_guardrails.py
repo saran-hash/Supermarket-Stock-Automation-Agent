@@ -48,7 +48,7 @@ def test_live_high_value_order_is_blocked_without_approval(monkeypatch, tmp_path
     )
 
     assert result[0]["status"] == "APPROVAL_REQUIRED"
-    assert not (tmp_path / "orders" / "po_log.csv").exists()
+    assert dispatch_module.sqlite_store.get_purchase_orders(tmp_path / "test.db") == []
 
 
 def test_approved_high_value_order_can_be_sent(monkeypatch, tmp_path, sample_plan):
