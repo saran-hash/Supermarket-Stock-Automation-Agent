@@ -15,6 +15,7 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 import storelib
+from storage import sqlite_store
 
 run_forecast = importlib.import_module("skills.festival-demand.forecast_demand").run_forecast
 run_audit = importlib.import_module("skills.stock-monitor.audit_stock").run_audit
@@ -80,10 +81,11 @@ def tool_dispatch_orders(dry_run: bool = True) -> dict[str, Any]:
 
 def tool_inspect_stock_levels(product_or_sku: str = "") -> dict[str, Any]:
     """Inspect current warehouse and on-shelf stock counts for a product or category."""
-    stock_file = storelib.data_path("inventory", "daily_stock.csv")
-    if not stock_file.exists():
-        return {"status": "error", "message": "daily_stock.csv not found"}
-    df = pd.read_csv(stock_file)
+    db_path = sqlite_store.ensure_database(data_root=storelib.DATA_ROOT)
+    inventory_rows = sqlite_store.get_inventory(db_path)
+    if not inventory_rows:
+        return {"status": "error", "message": "SQLite inventory is empty"}
+    df = pd.DataFrame(inventory_rows)
     if product_or_sku:
         query = product_or_sku.lower()
         matched = df[

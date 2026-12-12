@@ -29,3 +29,8 @@ logs/
 temp/
 scratch/
 data/orders/notifications/
+
+# Local SQLite database files (runtime data, not source)
+data/*.db
+data/*.db-wal
+data/*.db-shm

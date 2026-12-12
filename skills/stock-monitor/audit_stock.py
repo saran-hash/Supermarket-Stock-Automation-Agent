@@ -17,15 +17,24 @@ except Exception:
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 import storelib
+from storage import sqlite_store
 
 
 def run_audit(custom_stock_path: str | None = None) -> list[dict]:
     stock_path = Path(custom_stock_path) if custom_stock_path else storelib.data_path("inventory", "daily_stock.csv")
     multipliers_path = storelib.data_path("calendar", "active_multipliers.json")
 
-    if not stock_path.exists():
-        print(f"Error: Inventory file not found at {stock_path}")
-        return []
+    if custom_stock_path:
+        if not stock_path.exists():
+            print(f"Error: Inventory file not found at {stock_path}")
+            return []
+        df = pd.read_csv(stock_path)
+    else:
+        db_path = sqlite_store.ensure_database(data_root=storelib.DATA_ROOT)
+        df = pd.DataFrame(sqlite_store.get_inventory(db_path))
+        if df.empty:
+            print("Error: SQLite inventory is empty. Import inventory CSV data first.")
+            return []
 
     multipliers = {}
     if multipliers_path.exists():
@@ -35,7 +44,6 @@ def run_audit(custom_stock_path: str | None = None) -> list[dict]:
         except Exception as e:
             print(f"Warning: Failed to load multipliers: {e}")
 
-    df = pd.read_csv(stock_path)
     requisitions = []
 
     print("\n==========================================================================================")

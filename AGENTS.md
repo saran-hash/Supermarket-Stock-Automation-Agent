@@ -6,10 +6,12 @@ Canonical operating rules and agent contracts for the Supermarket Autonomous Sto
 
 ## 🧱 Code vs. Data Separation
 
-This repository contains **code only**. Transactional data (daily stock snapshots, POS transactions, dealer master lists, price catalogs, and PO logs) lives in an independent data directory referenced by `STORE_DATA_ROOT` (defaults to `./data` if unset).
+This repository contains **code only**. Mutable inventory, purchase orders, goods receipts, and stock movements are stored transactionally in SQLite. The database defaults to `data/supermarket.db` and can be moved with `STORE_DB_PATH`; `STORE_DATA_ROOT` controls the data directory (defaults to `./data`).
 
 - **Code paths:** Use `storelib.code_path(*parts)` for referencing internal scripts or configs.
-- **Data paths:** Use `storelib.data_path(*parts)` for reading/writing inventory, dealer lists, or generated orders.
+- **Transactional data:** Use `storage/sqlite_store.py` for inventory, purchase orders, receipts, and stock movements. Do not update their CSV snapshots directly after initial import.
+- **CSV/JSON inputs:** Use `storelib.data_path(*parts)` for supplier price lists, festival calendars, forecast configuration, and exported snapshots.
+- **Interchange:** Run `python scripts/migrate_csv_sqlite.py import` to import legacy CSV data and `python scripts/migrate_csv_sqlite.py export` to refresh CSV snapshots.
 
 ---
 
@@ -50,7 +52,7 @@ Supermarket datasets often describe items, quantities, and dealers with inconsis
 - **Trigger:** Reorder requisition handoff from `StockMonitorAgent` or manual manager command.
 - **Skills Used:**
   - `skills/procurement-optimizer/select_dealer.py` (determines optimal dealer per SKU based on price, MOQ, pack size, lead time, and dealer reliability score).
-  - `skills/po-dispatch/dispatch_po.py` (builds PO PDF, checks dealer's preferred channel, sends via WhatsApp Cloud API or Email, and logs to `data/orders/po_log.csv`).
+  - `skills/po-dispatch/dispatch_po.py` (checks the approval gate, reserves the PO transactionally in SQLite, sends via WhatsApp Cloud API or Email, and updates the PO status).
 - **Safety Gate:** If a single PO value exceeds `MAX_AUTO_ORDER_AMOUNT` (default: ₹50,000 / $600), the agent flags the order for human confirmation rather than dispatching immediately.
 
 ---
@@ -59,4 +61,4 @@ Supermarket datasets often describe items, quantities, and dealers with inconsis
 
 1. **No Arithmetic in System Prompts:** Agents must never estimate batch costs, calculate deficits, or pick lowest-cost vendors through chat generation.
 2. **Deterministic Script Execution:** Agents formulate CLI arguments, execute the approved skill, inspect the generated CSV/JSON results, and explain the findings to the store manager.
-3. **Audit Trail:** Every action that mutates order state or dispatches an external message must append an entry to `data/orders/po_log.csv`.
+3. **Audit Trail:** Every action that mutates order state or dispatches an external message must be recorded in SQLite (`purchase_orders`, `purchase_order_items`, `goods_receipts`, and `stock_movements`). CSV files are exported snapshots, not the transactional source of truth.

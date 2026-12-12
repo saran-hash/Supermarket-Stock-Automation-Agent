@@ -19,6 +19,7 @@ from agent.guardrails import check_order_spending_limit
 from agent.smart_notifier import generate_whatsapp_po_message, save_notification_artifact
 from agent.channels.whatsapp import send_whatsapp_po
 from agent.channels.email_delivery import send_email_po
+from storage import sqlite_store
 
 
 LOG_FIELDS = [
@@ -85,7 +86,7 @@ def run_dispatch(
     Dry-run mode can preview such orders but never sends anything externally.
     """
     plan_path = storelib.data_path("orders", "procurement_plan.json")
-    po_log_path = storelib.data_path("orders", "po_log.csv")
+    db_path = sqlite_store.ensure_database(data_root=storelib.DATA_ROOT)
 
     if procurement_plan is None:
         if not plan_path.exists():
@@ -147,18 +148,6 @@ def run_dispatch(
             })
             continue
 
-        if not dry_run and _active_duplicate_exists(po_log_path, dealer_id, items):
-            print(f"[DUPLICATE BLOCKED] An identical live PO for {dealer_name} is still open.")
-            results.append({
-                "dealer_id": dealer_id,
-                "dealer_name": dealer_name,
-                "total_value": total_value,
-                "status": "DUPLICATE_BLOCKED",
-                "message": "An identical dispatched or partially received PO already exists.",
-            })
-            continue
-
-        po_id = f"PO-{today_compact}-{uuid.uuid4().hex[:6].upper()}"
         channel = str(dealer_data.get("preferred_channel", "")).strip().lower()
         phone = dealer_data.get("phone_whatsapp", "")
         email = dealer_data.get("email", "")
@@ -167,48 +156,64 @@ def run_dispatch(
             error_message = "Invalid or missing channel/items in procurement plan."
             print(f"[FAILED] {dealer_name}: {error_message}")
             results.append({
-                "po_id": po_id, "dealer_id": dealer_id, "dealer_name": dealer_name,
+                "dealer_id": dealer_id, "dealer_name": dealer_name,
                 "total_value": total_value, "status": status, "message": error_message,
             })
             continue
 
+        po_id = f"PO-{today_compact}-{uuid.uuid4().hex[:6].upper()}"
         message = generate_whatsapp_po_message(po_id, dealer_data)
         artifact_path = save_notification_artifact(po_id, "po_message", message)
+        signature_payload = json.dumps(_plan_signature(dealer_id, items), separators=(",", ":"), default=str)
+        plan_signature = __import__("hashlib").sha256(signature_payload.encode("utf-8")).hexdigest()
+        try:
+            sqlite_store.create_purchase_order(
+                po_id=po_id,
+                po_date=today_str,
+                supplier_id=dealer_id,
+                channel=channel,
+                items=items,
+                total_amount=total_value,
+                status="SIMULATED" if dry_run else "PENDING",
+                plan_signature=plan_signature,
+                db_path=db_path,
+            )
+        except sqlite_store.StorageError as exc:
+            print(f"[DUPLICATE BLOCKED] {dealer_name}: {exc}")
+            results.append({
+                "dealer_id": dealer_id,
+                "dealer_name": dealer_name,
+                "total_value": total_value,
+                "status": "DUPLICATE_BLOCKED",
+                "message": str(exc),
+            })
+            continue
         print(f"\n* {po_id} -> {dealer_name} ({dealer_id})")
         print(f"  Channel: {channel.upper()} | Total: Rs.{total_value:,.2f}")
 
         if dry_run:
             status = "SIMULATED"
             print(f"  [Simulation] Message saved to {artifact_path.name}")
-        elif channel == "whatsapp":
-            status = "DISPATCHED" if phone and send_whatsapp_po(phone, message) else "FAILED"
         else:
-            status = (
-                "DISPATCHED"
-                if email and send_email_po(email, f"Official Purchase Order: {po_id}", message)
-                else "FAILED"
-            )
+            try:
+                if channel == "whatsapp":
+                    status = "DISPATCHED" if phone and send_whatsapp_po(phone, message) else "FAILED"
+                else:
+                    status = (
+                        "DISPATCHED"
+                        if email and send_email_po(email, f"Official Purchase Order: {po_id}", message)
+                        else "FAILED"
+                    )
+            except Exception as exc:
+                status = "FAILED"
+                print(f"  [ERROR] Delivery adapter raised an exception: {exc}")
 
         if status == "FAILED":
             print("  [ERROR] Delivery could not be confirmed. Check channel credentials and logs.")
         else:
             print(f"  [OK] {status}")
 
-        for item in items:
-            log_rows.append({
-                "po_id": po_id,
-                "po_date": today_str,
-                "dealer_id": dealer_id,
-                "sku_id": item.get("sku_id", ""),
-                "quantity": item.get("quantity", ""),
-                "unit": item.get("base_unit", ""),
-                "unit_price": item.get("unit_price", ""),
-                "total_amount": item.get("total_amount", ""),
-                "channel_dispatched": f"{channel}-dryrun" if dry_run else channel,
-                "dispatch_status": status,
-                "received_quantity": 0,
-                "line_status": "OPEN",
-            })
+        sqlite_store.update_purchase_order_status(po_id, status, db_path)
 
         results.append({
             "po_id": po_id,
@@ -221,23 +226,9 @@ def run_dispatch(
             "message_artifact": str(artifact_path),
         })
 
-    if log_rows:
-        po_log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_exists = po_log_path.exists() and po_log_path.stat().st_size > 0
-        # Preserve old log entries while migrating the CSV schema for receiving.
-        existing_rows = []
-        if file_exists:
-            with open(po_log_path, "r", newline="", encoding="utf-8-sig") as file:
-                reader = csv.DictReader(file)
-                existing_rows = list(reader)
-        for row in existing_rows:
-            row.setdefault("received_quantity", "0")
-            row.setdefault("line_status", "OPEN")
-        with open(po_log_path, "w", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=LOG_FIELDS, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(existing_rows)
-            writer.writerows(log_rows)
+    # Keep CSV snapshots available for spreadsheet users and older integrations.
+    from scripts.migrate_csv_sqlite import export_csv_data
+    export_csv_data(data_root=storelib.DATA_ROOT, db_path=db_path)
 
     print("\n" + "-" * 90)
     print(

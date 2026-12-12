@@ -13,9 +13,12 @@ REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT))
 
 import storelib
+from storage import sqlite_store
 from agent.agentic_harness import AgenticSupermarketHarness
 from agent.agent import SupermarketAgentOrchestrator
 from agent.llm_client import get_api_key, get_model
+
+DB_PATH = sqlite_store.ensure_database(data_root=storelib.DATA_ROOT)
 
 # Page Configuration
 st.set_page_config(
@@ -145,11 +148,11 @@ with tab_chat:
 # -----------------------------------------------------------------------------
 with tab_inventory:
     st.subheader("Warehouse & Shelf Stock Status")
-    stock_path = storelib.data_path("inventory", "daily_stock.csv")
     req_path = storelib.data_path("inventory", "reorder_requisitions.json")
+    inventory_rows = sqlite_store.get_inventory(DB_PATH)
 
-    if stock_path.exists():
-        df_stock = pd.read_csv(stock_path)
+    if inventory_rows:
+        df_stock = pd.DataFrame(inventory_rows)
 
         # Merge with requisitions if available
         flagged_skus = set()
@@ -219,14 +222,14 @@ with tab_dealers:
 # -----------------------------------------------------------------------------
 with tab_orders:
     st.subheader("Purchase Order Audit Trail & AI-Crafted WhatsApp Messages")
-    po_log_path = storelib.data_path("orders", "po_log.csv")
+    po_rows = sqlite_store.get_purchase_orders(DB_PATH)
 
     col_audit, col_msg = st.columns([1, 1])
 
     with col_audit:
         st.markdown("##### Historical PO Log")
-        if po_log_path.exists():
-            df_po = pd.read_csv(po_log_path)
+        if po_rows:
+            df_po = pd.DataFrame(po_rows)
             st.dataframe(df_po.tail(20), use_container_width=True, hide_index=True)
         else:
             st.info("No POs logged yet.")
