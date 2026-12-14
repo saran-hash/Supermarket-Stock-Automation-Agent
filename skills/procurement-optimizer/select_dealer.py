@@ -20,8 +20,8 @@ sys.path.insert(0, str(REPO_ROOT))
 import storelib
 
 
-def run_optimizer() -> dict:
-    req_path = storelib.data_path("inventory", "reorder_requisitions.json")
+def run_optimizer(requisitions_path: str | None = None) -> dict:
+    req_path = Path(requisitions_path) if requisitions_path else storelib.data_path("inventory", "reorder_requisitions.json")
     dealer_master_path = storelib.data_path("dealers", "dealer_master.csv")
     price_dir = storelib.data_path("dealers", "price_lists")
 
