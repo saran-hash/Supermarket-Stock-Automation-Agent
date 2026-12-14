@@ -40,7 +40,7 @@ class SalesDataError(ValueError):
 
 def initialize_sales_schema(db_path=None):
     """Create sales tables without changing existing inventory/PO tables."""
-    path = sqlite_store.ensure_database(db_path=db_path)
+    path = sqlite_store.initialize_database(db_path)
     with sqlite_store.connect(path) as conn:
         conn.executescript(SALES_SCHEMA)
     return path
