@@ -1,36 +1,59 @@
-# Sales Data Foundation
+# Sales Tracking and Historical Demand Workflow
 
-The sales module stores transaction-level sales in SQLite while keeping inventory, purchase orders, and receipts in the existing transactional store.
+## End-to-end festival planning
 
-## CSV format
-
-Required columns: `sku_id`, `quantity_sold`, `sale_date`.
-
-Optional columns: `sale_line_id`, `transaction_id`, `unit`, `unit_price`, `total_amount`, `festival_name`.
-
-Use canonical SKU identifiers from the product catalogue. Dates may use ISO (`YYYY-MM-DD`), `DD-MM-YYYY`, or `DD/MM/YYYY` format.
-
-## Import
-
-Historical festival data:
+Run a dry-run first:
 
 ```bash
-python scripts/import_sales.py path/to/festival_sales.csv --historical --festival Diwali
+python scripts/run_festival_cycle.py Diwali --year 2027
 ```
 
-Daily POS export:
+The runner:
+1. Uses historical transactions tagged with the festival.
+2. Forecasts demand per SKU using a recency-weighted historical average.
+3. Adds the configured safety-stock percentage (default 10%).
+4. Subtracts current on-hand stock and outstanding quantities on dispatched/partially received POs.
+5. Sends remaining requisitions to the existing supplier optimizer.
+6. Previews PO dispatch in dry-run mode.
+
+Live dispatch is opt-in:
 
 ```bash
-python scripts/import_sales.py path/to/daily_sales.csv
+python scripts/run_festival_cycle.py Diwali --year 2027 --live
 ```
 
-Imports are idempotent for a stable source file and line ordering. The importer reports invalid rows rather than silently dropping them. It does not modify on-hand inventory; sales and stock movements remain separate records.
+The existing dispatch spending/approval gates remain active. Do not use live mode until supplier contacts, quantities, prices, and approval policies have been tested.
 
-## Python API
+## Daily sales ingestion and analytics
 
-- `initialize_sales_schema(db_path=None)`
-- `import_sales_csv(csv_path, is_historical=False, festival_name=None, db_path=None)`
-- `record_sale(sku_id, quantity_sold, ...)`
-- `get_sales_rows(sku_id=None, start_date=None, end_date=None, historical=None)`
+Import a POS CSV each day:
 
-The sales table is initialized additively and does not alter the existing SQLite inventory/PO schema.
+```bash
+python scripts/import_sales.py /path/to/daily_pos_export.csv
+python scripts/analyze_sales.py --window-days 30
+```
+
+Import old festival data:
+
+```bash
+python scripts/import_sales.py /path/to/diwali_2025.csv --historical --festival Diwali
+python scripts/import_sales.py /path/to/diwali_2024.csv --historical --festival Diwali
+```
+
+For daily automation on a Linux host, configure cron to run the import after the POS export is available. Example (adjust paths and time for the store):
+
+```cron
+15 2 * * * cd /opt/supermarket-stock && .venv/bin/python scripts/import_sales.py /data/pos/daily_sales.csv >> /var/log/store-sales-import.log 2>&1
+30 2 * * * cd /opt/supermarket-stock && .venv/bin/python scripts/analyze_sales.py --window-days 30 >> /var/log/store-sales-analytics.log 2>&1
+```
+
+Cron is an operational deployment step, not a hosted scheduler included in this repository. Keep the SQLite database on persistent local storage and back it up. A POS export should have stable transaction/line identifiers; the CSV importer is idempotent when the source file and row order remain stable.
+
+## Important data assumptions
+
+- Use canonical `sku_id` values matching the product master.
+- Historical festival records must be tagged with a consistent festival name.
+- Import a complete festival selling window for each year, not arbitrary date ranges.
+- The current forecast is a transparent baseline; validate it against actual demand before relying on it for purchase decisions.
+- Sales records do not directly decrement inventory in this module. Inventory adjustments should be driven by a verified POS-to-stock reconciliation workflow to avoid double-counting.
+- Incoming stock counts only quantities remaining on dispatched or partially received purchase orders.
