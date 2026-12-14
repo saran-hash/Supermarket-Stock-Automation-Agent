@@ -39,15 +39,15 @@ def calculate_sales_metrics(
                GROUP BY sku_id""",
             (start.isoformat(), end.isoformat()),
         ).fetchall()
-        prior_start = start - timedelta(days=7)
+        recent_start = end - timedelta(days=6)
+        prior_start = recent_start - timedelta(days=7)
         prior = conn.execute(
             """SELECT sku_id, SUM(quantity_sold) AS quantity
                FROM sales_transactions
                WHERE sold_at >= ? AND sold_at < ?
                GROUP BY sku_id""",
-            (prior_start.isoformat(), start.isoformat()),
+            (prior_start.isoformat(), recent_start.isoformat()),
         ).fetchall()
-        recent_start = end - timedelta(days=6)
         recent = conn.execute(
             """SELECT sku_id, SUM(quantity_sold) AS quantity
                FROM sales_transactions
