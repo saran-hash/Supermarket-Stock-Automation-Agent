@@ -1,0 +1,3 @@
+sale_line_id,transaction_id,sku_id,quantity_sold,unit,unit_price,total_amount,sale_date,festival_name
+,TXN-1001,SKU-GROC-RICE-001,2,kg,75,150,2026-10-15,Diwali
+,TXN-1001,SKU-OIL-SUN-001,1,pcs,140,140,2026-10-15,Diwali
