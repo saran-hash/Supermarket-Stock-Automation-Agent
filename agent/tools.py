@@ -21,6 +21,7 @@ run_forecast = importlib.import_module("skills.festival-demand.forecast_demand")
 run_audit = importlib.import_module("skills.stock-monitor.audit_stock").run_audit
 run_optimizer = importlib.import_module("skills.procurement-optimizer.select_dealer").run_optimizer
 run_dispatch = importlib.import_module("skills.po-dispatch.dispatch_po").run_dispatch
+build_festival_requisitions = importlib.import_module("skills.sales_analytics.festival_replenishment").build_festival_requisitions
 
 
 def tool_forecast_demand(date: str | None = None, lookahead_days: int = 14) -> dict[str, Any]:
@@ -61,6 +62,26 @@ def tool_optimize_procurement() -> dict[str, Any]:
         "total_suppliers": len(plan),
         "total_procurement_value": round(total_spend, 2),
         "procurement_plan": summary,
+    }
+
+
+
+def tool_optimize_festival_procurement(festival_name: str, target_year: int) -> dict[str, Any]:
+    """Build product-level festival requisitions from historical sales and optimize suppliers."""
+    requisition_path = storelib.data_path("orders", "festival_requisitions.json")
+    requisitions = build_festival_requisitions(
+        festival_name,
+        target_year=target_year,
+        output_path=requisition_path,
+    )
+    plan = run_optimizer(requisitions_path=str(requisition_path))
+    return {
+        "status": "success",
+        "festival_name": festival_name,
+        "target_year": target_year,
+        "requisition_count": len(requisitions),
+        "requisitions": requisitions,
+        "procurement_plan": plan,
     }
 
 
